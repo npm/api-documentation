@@ -51,7 +51,7 @@ tags:
       **4. OIDC Exchange Token (`oidcExchangeToken`)**
       Short-lived tokens obtained from OIDC token exchange:
       - Package-scoped permissions
-      - Limited lifetime (typically 1 hour)
+      - Work for one publish or stage request, within a few minutes of the exchange
       - **Supported for:** Package publishing and management operations
 
       **Endpoint Authorization:**
@@ -190,6 +190,6 @@ components:
       scheme: bearer
       description: |
         Short-lived npm registry token obtained by exchanging an OIDC id_token
-        via the `/oidc/token/exchange` endpoint. These tokens are package-scoped
-        and have limited lifetime (typically 1 hour).
+        via the `/oidc/token/exchange` endpoint. These tokens are package-scoped. Each
+        one works for one publish or stage request, within a few minutes of the exchange.
 
