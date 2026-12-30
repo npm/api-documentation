@@ -111,8 +111,13 @@ paths:
         metadata and package attachments. The staged item can then be reviewed, inspected,
         approved, or deleted by authorized maintainers.
 
-        You can't stage a version that already exists, whether it's published, unpublished,
-        staged or still being processed. The request then returns `409 Conflict`.
+        You can't stage a version that npm already has. The request then returns
+        `409 Conflict`. This covers versions that are published, unpublished, staged, still
+        being processed or blocked by the scan. If a maintainer rejects a staged version, you
+        can use its number again.
+
+        If a request times out or fails with a server error, npm may still have staged the
+        version. Check your staged versions before you try again.
 
         ## Requirements
         - User MUST be authenticated with a valid npm token
@@ -148,9 +153,12 @@ paths:
       security:
         - npmAccessToken: []
         - granularAccessToken: []
+        - oidcExchangeToken: []
       responses:
         "201":
-          description: The package version was successfully staged for review.
+          description: |
+            npm staged the version. It isn't published yet. A maintainer can approve it when
+            its `status` is `staged`.
           content:
             application/json:
               schema:
@@ -176,10 +184,14 @@ paths:
               schema:
                 $ref: "#/components/schemas/StageError"
               examples:
-                missing_tarball:
+                missing_field:
                   summary: "The request body has no tarball"
                   value:
-                    error: "Must include a tarball for new versions."
+                    message: '"_attachments" is required'
+                invalid_data:
+                  summary: "The package data isn't valid"
+                  value:
+                    error: "Dist tag value must match new version."
         "401":
           $ref: "#/components/responses/Unauthorized"
         "402":
@@ -196,7 +208,9 @@ paths:
                   value:
                     error: "You must sign up for private packages"
         "403":
-          description: Forbidden - The token isn't allowed to stage the package.
+          description: |
+            Forbidden - npm doesn't allow you to stage this version. For example, your account
+            can't publish the package. For a scoped package, npm returns `404` in that case.
           content:
             application/json:
               schema:
@@ -205,14 +219,17 @@ paths:
                 no_permission:
                   summary: "The user can't publish the package"
                   value:
-                    error: 'You do not have permission to publish "@npmcli/example-package". Are you logged in as the correct user?'
+                    error: 'You do not have permission to publish "example-package". Are you logged in as the correct user?'
+                    message: 'You do not have permission to publish "example-package". Are you logged in as the correct user?'
         "404":
           $ref: "#/components/responses/PackageNotFound"
+        "406":
+          description: |
+            Not Acceptable - The metadata of the package is too large to add another version.
         "409":
           description: |
-            Conflict - The version already exists, or the package has too many staged versions.
-            A version exists if it's published, unpublished, staged or still being processed.
-            The message says "published" in all of these cases.
+            Conflict - npm already has the version, or the package has too many staged
+            versions. The message can say "published" even if the version never went live.
           content:
             application/json:
               schema:
@@ -237,8 +254,8 @@ paths:
                     error: "No package.json found in tarball"
         "422":
           description: |
-            Unprocessable Entity - The provenance attestation isn't valid, or it doesn't match
-            the package.
+            Unprocessable Entity - For example, the provenance attestation isn't valid or
+            doesn't match the package.
           content:
             application/json:
               schema:
@@ -585,8 +602,12 @@ components:
             - staged
     StageError:
       type: object
+      description: The message is in `error`, in `message`, or in both.
       properties:
         error:
+          type: string
+          description: Error message
+        message:
           type: string
           description: Error message
     StagedPackumentRequest:
@@ -614,10 +635,10 @@ components:
         access:
           type: string
           description: >
-            The access level for the package. 'public' or 'private'.
+            The access level for the package. 'public' or 'restricted'.
           enum:
             - public
-            - private
+            - restricted
         versions:
           type: object
           description: >

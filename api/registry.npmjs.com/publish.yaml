@@ -45,20 +45,25 @@ paths:
         The stage-only policy restricts new-version publication. Existing authorization 
         and 2FA requirements still apply.
 
-        **Automatic scan:** npm scans new versions before they become available. This
-        endpoint then returns `202 Accepted`, and npm publishes the version after the scan
-        passes. To follow the version, use
-        `GET /-/package/{package-name}/version/{version}/status`. A `200` means that npm
-        published the version right away.
+        **Automatic scan:** `200` means that npm published the version. `202` means that
+        npm accepted it and scans it first, so nobody can install it yet. npm publishes the
+        version after the scan passes. To follow it, use
+        `GET /-/package/{package-name}/version/{version}/status` with an npm token that has
+        publish access. The version is live when its `status` is `published`. The token
+        from an OIDC token exchange doesn't work there.
 
-        **Versions that already exist:** you can't publish or stage the same version
-        twice. The status code depends on the state of the existing version:
+        **Versions that already exist:** npm refuses a version number that it already has.
+        If no other check fails first, the status code depends on the existing version:
 
         | Existing version | Publish | Stage |
         | --- | --- | --- |
         | Published | `403` | `409` |
-        | Staged, or accepted but not published yet | `409` | `409` |
+        | Staged, still being processed, or blocked by the scan | `409` | `409` |
         | Unpublished | `400` | `409` |
+
+        If the published version is deprecated, this endpoint can return `400` or `404`
+        instead of `403`. If a maintainer rejects a staged version, you can use its number
+        again.
 
         If a request times out or returns a `5xx`, npm may still have accepted the
         version. Check its status before you publish it again.
@@ -183,7 +188,7 @@ paths:
         - npmAccessToken: []
         - npmSessionToken: []
         - granularAccessToken: []
-        - oidcIdToken: []
+        - oidcExchangeToken: []
       responses:
         '200':
           $ref: '#/components/responses/PublishSuccess'
@@ -240,8 +245,9 @@ paths:
                 error: You must sign up for private packages
         '403':
           description: |
-            Forbidden. The version is already published, or the token isn't allowed to
-            publish the package. Read `error` to tell the two apart.
+            Forbidden. The version is already published, or npm doesn't allow this publish.
+            For example, your account can't publish the package, or the package requires 2FA.
+            Read `error` to find the reason.
           content:
             application/json:
               schema:
@@ -253,14 +259,29 @@ paths:
                     success: false
                     error: 'You cannot publish over the previously published versions: 1.0.0.'
                 noPermission:
-                  summary: The token isn't allowed to publish the package
+                  summary: Your account can't publish the package
                   value:
-                    error: 'You do not have permission to publish "@npmcli/example-package". Are you logged in as the correct user?'
+                    error: 'You do not have permission to publish "example-package". Are you logged in as the correct user?'
+        '404':
+          description: |
+            Not Found. npm can't find the package, or your token is invalid or can't publish
+            it. For a scoped package, npm returns this code instead of `403` when you have no
+            access.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishError'
+              example:
+                error: Not found
+        '406':
+          description: |
+            Not Acceptable. The metadata of the package is too large to add another version.
         '409':
           description: |
-            Conflict. npm already has the version, but it isn't published. It's either staged
-            or still being processed. npm also returns this code when another request
-            changes the package at the same time.
+            Conflict. In most cases, npm already has the version, but it isn't published. It's
+            staged, still being processed or blocked by the scan. npm also returns this code
+            when too many versions of the package are still being processed, or when another
+            request changes the package at the same time. Read `error` to find the reason.
           content:
             application/json:
               schema:
@@ -289,8 +310,8 @@ paths:
                 error: No package.json found in tarball
         '422':
           description: |
-            Unprocessable Entity. The provenance attestation isn't valid, or it doesn't match
-            the package.
+            Unprocessable Entity. For example, the provenance attestation isn't valid or
+            doesn't match the package.
           content:
             application/json:
               schema:
@@ -300,10 +321,10 @@ paths:
                 error: 'Error verifying sigstore provenance bundle: Failed to validate repository information: package.json: "repository.url" is "", expected to match "https://github.com/npm/example-package" from provenance'
         '429':
           description: Too Many Requests. Wait before you try again.
-        '500':
+        '5XX':
           description: |
-            Internal Server Error. npm may still have accepted the version. Check its status
-            before you publish it again.
+            Server error. npm may still have accepted the version. Check its status before you
+            publish it again.
           content:
             application/json:
               schema:

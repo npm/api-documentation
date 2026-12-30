@@ -45,7 +45,7 @@ paths:
                     example: 1752834600
                   expires:
                     type: integer
-                    description: When the token expires, as a Unix time in seconds
+                    description: When the token expires, as a Unix time in seconds. npm can refuse it earlier, so use it right away.
                     example: 1752835500
                 required:
                   - token_type
@@ -73,7 +73,7 @@ paths:
                     type: string
                     example: OIDC token exchange error - unauthorized
         "404":
-          description: Not found. The package doesn't exist, or none of its trusted publishers match the id_token.
+          description: Not found. npm can't find the package, or a trusted publisher on it that matches the id_token.
           content:
             application/json:
               schema:
