@@ -111,6 +111,14 @@ paths:
         metadata and package attachments. The staged item can then be reviewed, inspected,
         approved, or deleted by authorized maintainers.
 
+        You can't stage a version that npm already has. The request then returns
+        `409 Conflict`. This covers versions that are published, unpublished, staged, still
+        being processed or blocked by the scan. If a maintainer rejects a staged version, you
+        can use its number again.
+
+        If a request times out or fails with a server error, npm may still have staged the
+        version. Check your staged versions before you try again.
+
         ## Requirements
         - User MUST be authenticated with a valid npm token
         - Request body MUST include required fields in `StagedPackumentRequest`
@@ -145,9 +153,12 @@ paths:
       security:
         - npmAccessToken: []
         - granularAccessToken: []
+        - oidcExchangeToken: []
       responses:
         "201":
-          description: The package version was successfully staged for review.
+          description: |
+            npm staged the version. It isn't published yet. A maintainer can approve it when
+            its `status` is `staged`.
           content:
             application/json:
               schema:
@@ -155,7 +166,7 @@ paths:
                 properties:
                   message:
                     type: string
-                    example: "Package version staged successfully."
+                    example: "staged @npmcli/example-package@1.2.3"
                   stageId:
                     type: string
                     format: uuid
@@ -164,28 +175,96 @@ paths:
                 success:
                   summary: "Successful staging of package version"
                   value:
-                    message: "Package version staged successfully."
+                    message: "staged @npmcli/example-package@1.2.3"
                     stageId: "f8e7a45b-7a5f-4f31-8e6d-9dd1c6ef38c0"
         "400":
           description: Bad Request - The request body is missing required fields or contains invalid data.
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  message:
-                    type: string
+                $ref: "#/components/schemas/StageError"
               examples:
-                missing_fields:
-                  summary: "Missing required fields in request body"
+                missing_field:
+                  summary: "The request body has no tarball"
                   value:
-                    message: "Bad Request - Missing required fields: name, version, _attachments"
+                    message: '"_attachments" is required'
+                invalid_data:
+                  summary: "The package data isn't valid"
+                  value:
+                    error: "Dist tag value must match new version."
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "402":
+          description: |
+            Payment Required - The scope has no plan for private packages. Scoped packages are
+            private by default, so set `access` to `public` for a public package.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StageError"
+              examples:
+                private_package:
+                  summary: "The scope can't have private packages"
+                  value:
+                    error: "You must sign up for private packages"
+        "403":
+          description: |
+            Forbidden - npm doesn't allow you to stage this version. For example, your account
+            can't publish the package. For a scoped package, npm returns `404` in that case.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StageError"
+              examples:
+                no_permission:
+                  summary: "The user can't publish the package"
+                  value:
+                    error: 'You do not have permission to publish "example-package". Are you logged in as the correct user?'
+                    message: 'You do not have permission to publish "example-package". Are you logged in as the correct user?'
         "404":
           $ref: "#/components/responses/PackageNotFound"
+        "406":
+          description: |
+            Not Acceptable - The metadata of the package is too large to add another version.
         "409":
-          $ref: "#/components/responses/Conflict"
+          description: |
+            Conflict - npm already has the version, or the package has too many staged
+            versions. The message can say "published" even if the version never went live.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StageError"
+              examples:
+                version_exists:
+                  summary: "The version already exists"
+                  value:
+                    error: 'Cannot stage previously published version "1.2.3".'
+        "413":
+          description: Payload Too Large - The request body is too large.
+        "415":
+          description: Unsupported Media Type - npm can't read the tarball, or the tarball isn't allowed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StageError"
+              examples:
+                no_package_json:
+                  summary: "The tarball has no package.json"
+                  value:
+                    error: "No package.json found in tarball"
+        "422":
+          description: |
+            Unprocessable Entity - For example, the provenance attestation isn't valid or
+            doesn't match the package.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StageError"
+              examples:
+                repository_mismatch:
+                  summary: "The provenance names another repository"
+                  value:
+                    error: 'Error verifying sigstore provenance bundle: Failed to validate repository information: package.json: "repository.url" is "", expected to match "https://github.com/npm/example-package" from provenance'
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "500":
@@ -521,6 +600,16 @@ components:
           enum:
             - validating
             - staged
+    StageError:
+      type: object
+      description: The message is in `error`, in `message`, or in both.
+      properties:
+        error:
+          type: string
+          description: Error message
+        message:
+          type: string
+          description: Error message
     StagedPackumentRequest:
       type: object
       required:
@@ -546,10 +635,10 @@ components:
         access:
           type: string
           description: >
-            The access level for the package. 'public' or 'private'.
+            The access level for the package. 'public' or 'restricted'.
           enum:
             - public
-            - private
+            - restricted
         versions:
           type: object
           description: >

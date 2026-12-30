@@ -40,13 +40,13 @@ paths:
                   token:
                     type: string
                   created:
-                    type: string
-                    format: date-time
-                    example: "2025-07-18T10:30:00.000Z"
+                    type: integer
+                    description: When npm created the token, as a Unix time in seconds
+                    example: 1752834600
                   expires:
-                    type: string
-                    format: date-time
-                    example: "2025-07-18T11:30:00.000Z"
+                    type: integer
+                    description: When the token expires, as a Unix time in seconds. npm can refuse it earlier, so use it right away.
+                    example: 1752835500
                 required:
                   - token_type
                   - token
@@ -63,7 +63,7 @@ paths:
                     type: string
                     example: OIDC token exchange error - bad request
         "401":
-          description: Unauthorized
+          description: Unauthorized. npm can't verify the id_token. For example, it's expired or has the wrong audience.
           content:
             application/json:
               schema:
@@ -73,7 +73,7 @@ paths:
                     type: string
                     example: OIDC token exchange error - unauthorized
         "404":
-          description: Package not found
+          description: Not found. npm can't find the package, or a trusted publisher on it that matches the id_token.
           content:
             application/json:
               schema:

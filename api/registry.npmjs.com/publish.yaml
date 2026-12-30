@@ -1,4 +1,15 @@
 components:
+  schemas:
+    PublishError:
+      type: object
+      properties:
+        success:
+          type: boolean
+          enum:
+            - false
+        error:
+          type: string
+          description: Error message
   responses:
     PublishSuccess:
       description: Successful Publish
@@ -33,6 +44,29 @@ paths:
 
         The stage-only policy restricts new-version publication. Existing authorization 
         and 2FA requirements still apply.
+
+        **Automatic scan:** `200` means that npm published the version. `202` means that
+        npm accepted it and scans it first, so nobody can install it yet. npm publishes the
+        version after the scan passes. To follow it, use
+        `GET /-/package/{package-name}/version/{version}/status` with an npm token that has
+        publish access. The version is live when its `status` is `published`. The token
+        from an OIDC token exchange doesn't work there.
+
+        **Versions that already exist:** npm refuses a version number that it already has.
+        If no other check fails first, the status code depends on the existing version:
+
+        | Existing version | Publish | Stage |
+        | --- | --- | --- |
+        | Published | `403` | `409` |
+        | Staged, still being processed, or blocked by the scan | `409` | `409` |
+        | Unpublished | `400` | `409` |
+
+        If the published version is deprecated, this endpoint can return `400` or `404`
+        instead of `403`. If a maintainer rejects a staged version, you can use its number
+        again.
+
+        If a request times out or returns a `5xx`, npm may still have accepted the
+        version. Check its status before you publish it again.
       operationId: publish
       requestBody:
         required: true
@@ -154,9 +188,149 @@ paths:
         - npmAccessToken: []
         - npmSessionToken: []
         - granularAccessToken: []
-        - oidcIdToken: []
+        - oidcExchangeToken: []
       responses:
         '200':
           $ref: '#/components/responses/PublishSuccess'
+        '202':
+          description: |
+            Accepted. npm is processing the version, and nobody can install it yet. npm
+            publishes it after the automatic scan passes.
+          headers:
+            npm-notice:
+              description: Tells the user that the package is being processed.
+              schema:
+                type: string
+              example: Your package is being processed and may take a few minutes to become available.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+        '400':
+          description: |
+            Bad Request. The package data isn't valid, or the version was unpublished. You
+            can't use the number of an unpublished version again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishError'
+              examples:
+                unpublishedVersion:
+                  summary: The version was unpublished
+                  value:
+                    success: false
+                    error: 'Cannot publish over previously published version "1.0.0".'
+                invalidData:
+                  summary: The package data isn't valid
+                  value:
+                    success: false
+                    error: Dist tag value must match new version.
         '401':
           $ref: './api/shared-components.yaml#/components/responses/Unauthorized'
+        '402':
+          description: |
+            Payment Required. The scope has no plan for private packages. Scoped packages
+            are private by default, so set `access` to `public` for a public package.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishError'
+              example:
+                success: false
+                error: You must sign up for private packages
+        '403':
+          description: |
+            Forbidden. The version is already published, or npm doesn't allow this publish.
+            For example, your account can't publish the package, or the package requires 2FA.
+            Read `error` to find the reason.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishError'
+              examples:
+                publishedVersion:
+                  summary: The version is already published
+                  value:
+                    success: false
+                    error: 'You cannot publish over the previously published versions: 1.0.0.'
+                noPermission:
+                  summary: Your account can't publish the package
+                  value:
+                    error: 'You do not have permission to publish "example-package". Are you logged in as the correct user?'
+        '404':
+          description: |
+            Not Found. npm can't find the package, or your token is invalid or can't publish
+            it. For a scoped package, npm returns this code instead of `403` when you have no
+            access.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishError'
+              example:
+                error: Not found
+        '406':
+          description: |
+            Not Acceptable. The metadata of the package is too large to add another version.
+        '409':
+          description: |
+            Conflict. In most cases, npm already has the version, but it isn't published. It's
+            staged, still being processed or blocked by the scan. npm also returns this code
+            when too many versions of the package are still being processed, or when another
+            request changes the package at the same time. Read `error` to find the reason.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishError'
+              examples:
+                stagedVersion:
+                  summary: The version is staged or still being processed
+                  value:
+                    success: false
+                    error: 'Cannot publish over previously staged version "1.0.0".'
+                concurrentChange:
+                  summary: Another request changed the package
+                  value:
+                    success: false
+                    error: Failed to save packument. A common cause is if you try to publish a new package before the previous package has been fully processed.
+        '413':
+          description: Payload Too Large. The request body is too large.
+        '415':
+          description: Unsupported Media Type. npm can't read the tarball, or the tarball isn't allowed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishError'
+              example:
+                success: false
+                error: No package.json found in tarball
+        '422':
+          description: |
+            Unprocessable Entity. For example, the provenance attestation isn't valid or
+            doesn't match the package.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishError'
+              example:
+                success: false
+                error: 'Error verifying sigstore provenance bundle: Failed to validate repository information: package.json: "repository.url" is "", expected to match "https://github.com/npm/example-package" from provenance'
+        '429':
+          description: Too Many Requests. Wait before you try again.
+        '5XX':
+          description: |
+            Server error. npm may still have accepted the version. Check its status before you
+            publish it again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - false
